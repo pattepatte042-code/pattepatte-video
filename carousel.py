@@ -176,21 +176,38 @@ def bouton_glisse(d, x1, y0):
     d.line([(ax - 26, ay), (ax, ay)], fill=BLANC, width=5)
     d.polygon([(ax + 6, ay), (ax - 10, ay - 11), (ax - 10, ay + 11)], fill=BLANC)
 
-# ---------- avec photo en arriere-plan ----------
+# ---------- avec photo : texte en haut, photo ENTIERE dessous (le visage n'est jamais cache ni coupe) ----------
+def compose_photo(i, zone_top, zone_bot, sombre=0.5):
+    """Fond = la meme photo floutee et assombrie ; photo nette entiere (sans recadrage) dans la zone libre."""
+    p = PHOTOS[i] if i in PHOTOS else PHOTO
+    bg = ImageOps.fit(p, (W, H), Image.LANCZOS, centering=(0.5, 0.45)).filter(ImageFilter.GaussianBlur(30))
+    bg = ImageEnhance.Brightness(bg).enhance(1 - sombre)
+    im = bg.convert('RGBA')
+    zh = max(200, int(zone_bot - zone_top))
+    pw, ph = p.size
+    sc = min(W / pw, zh / ph)
+    nw, nh = max(1, int(pw * sc)), max(1, int(ph * sc))
+    q = ImageEnhance.Color(p.resize((nw, nh), Image.LANCZOS)).enhance(1.1).convert('RGBA')
+    x, y = (W - nw) // 2, int(zone_top + (zh - nh) / 2)
+    masque = Image.new('L', (nw, nh), 0)
+    ImageDraw.Draw(masque).rounded_rectangle([0, 0, nw - 1, nh - 1], radius=(36 if nw < W - 4 else 0), fill=255)
+    im.paste(q, (x, y), masque)
+    return im
+
 def couverture_photo(s, i):
-    im = fond_photo(i)
-    degrade(im, H * 0.42, H, (0, 0, 0), 0, 215)
-    degrade(im, 0, 260, (0, 0, 0), 110, 0)
+    d0 = ImageDraw.Draw(Image.new('RGBA', (W, H)))
+    larg = W - 2 * M
+    y0 = 84 + 80 + 30
+    h_t = bloc(d0, (M, 0), s.get('titre', ''), F_BOLD, 88, larg, BLANC, 1.06, 4, 60, dessine=False)
+    h_en = (bloc(d0, (M, 0), s['titre_en'], F_MED, 36, larg, BLANC, 1.2, 2, dessine=False) + 14) if s.get('titre_en') else 0
+    haut = min(y0 + h_t + h_en + 40, 700)
+    im = compose_photo(i, haut, H - 175)
     d = ImageDraw.Draw(im)
     pastille(d, (M, 84), str(spec.get('categorie', 'ASTUCE')).upper()[:20], ACC, BLANC)
-    larg = W - 2 * M
-    h_titre = bloc(d, (M, 0), s.get('titre', ''), F_BOLD, 96, larg, BLANC, 1.06, 4, 64, dessine=False)
-    h_en = bloc(d, (M, 0), s['titre_en'], F_MED, 38, larg, BLANC, 1.2, 2, dessine=False) + 14 if s.get('titre_en') else 0
-    y = H - 170 - h_en - h_titre
-    bloc(d, (M, y), s.get('titre', ''), F_BOLD, 96, larg, BLANC, 1.06, 4, 64, ombre=True)
+    bloc(d, (M, y0), s.get('titre', ''), F_BOLD, 88, larg, BLANC, 1.06, 4, 60)
     if s.get('titre_en'):
-        bloc(d, (M, y + h_titre + 14), s['titre_en'], F_MED, 38, larg, (235, 235, 235), 1.2, 2, ombre=True)
-    e = emoji_img(s.get('emoji'), 120)
+        bloc(d, (M, y0 + h_t + 14), s['titre_en'], F_MED, 36, larg, (225, 225, 225), 1.2, 2)
+    e = emoji_img(s.get('emoji'), 110)
     if e:
         coller(im, e, (W - M - e.width, 70))
     d = ImageDraw.Draw(im)
@@ -199,48 +216,53 @@ def couverture_photo(s, i):
     return im
 
 def point_photo(s, i, num):
-    im = fond_photo(i, assombrir=0.08)
-    d = ImageDraw.Draw(im)
-    larg = W - 2 * M - 60; x = M + 30
-    def pile(dessine, y0, dd):
-        y = y0
-        y += bloc(dd, (x, y), s.get('titre', ''), F_BOLD, 70, larg - 150, TXT, 1.1, 3, 50, dessine) + 12
+    d0 = ImageDraw.Draw(Image.new('RGBA', (W, H)))
+    xt = M + 120
+    lt = W - 2 * M - 120 - 130
+    def pile(dessine, dd):
+        y = 64
+        ht = bloc(dd, (xt, y), s.get('titre', ''), F_BOLD, 64, lt, BLANC, 1.1, 3, 44, dessine)
+        y += max(ht, 100) + 8
         if s.get('titre_en'):
-            y += bloc(dd, (x, y), s['titre_en'], F_MED, 34, larg, ACC, 1.2, 2, 28, dessine) + 6
-        if dessine:
-            dd.line([(x, y + 18), (x + 120, y + 18)], fill=ACC, width=7)
-        y += 50
-        y += bloc(dd, (x, y), s.get('texte', ''), F_REG, 44, larg, DOUX, 1.36, 6, 32, dessine)
-        return y - y0
-    h = pile(False, 0, d)
-    bas = H - 120
-    haut = bas - h - 74 - 26 - 56
-    # carte blanche legerement transparente en bas, la photo reste visible en haut
-    carte = Image.new('RGBA', (W, H), (0, 0, 0, 0))
-    ImageDraw.Draw(carte).rounded_rectangle([M - 30, haut + 10, W - M + 30, bas + 10], radius=48, fill=(0, 0, 0, 70))
-    im.alpha_composite(carte.filter(ImageFilter.GaussianBlur(18)))
-    carte = Image.new('RGBA', (W, H), (0, 0, 0, 0))
-    ImageDraw.Draw(carte).rounded_rectangle([M - 30, haut, W - M + 30, bas], radius=48, fill=CARTE + (243,))
-    im.alpha_composite(carte)
+            y += bloc(dd, (M, y), s['titre_en'], F_MED, 30, W - 2 * M, (210, 225, 255), 1.2, 1, 26, dessine) + 6
+        y += 12
+        y += bloc(dd, (M, y), s.get('texte', ''), F_REG, 40, W - 2 * M, (240, 240, 240), 1.32, 5, 30, dessine)
+        return y
+    y_end = pile(False, d0)
+    haut = min(max(y_end + 40, 380), 660)
+    im = compose_photo(i, haut, H - 120)
     d = ImageDraw.Draw(im)
-    # pastille ronde avec le numero, a cheval sur la carte
-    r = 74; cx, cy = M + 30 + r, haut
-    d.ellipse([cx - r, cy - r, cx + r, cy + r], fill=ACC, outline=BLANC, width=8)
-    d.text((cx, cy + 4), str(num), font=f(F_BOLD, 96), fill=BLANC, anchor='mm')
-    pile(True, haut + r + 26, d)
-    e = emoji_img(s.get('emoji'), 120)
+    r = 46; cx, cy = M + r, 64 + r
+    d.ellipse([cx - r, cy - r, cx + r, cy + r], fill=ACC, outline=BLANC, width=6)
+    d.text((cx, cy + 2), str(num), font=f(F_BOLD, 58), fill=BLANC, anchor='mm')
+    pile(True, d)
+    e = emoji_img(s.get('emoji'), 100)
     if e:
-        coller(im, e, (W - M - e.width, haut + 30))
-    d = ImageDraw.Draw(im)
-    # bandeau pied lisible sur la photo
-    degrade(im, H - 110, H, (0, 0, 0), 0, 150)
+        coller(im, e, (W - M - e.width, 64))
     pied(ImageDraw.Draw(im), i, BLANC, (200, 200, 200))
     return im
 
 def fin_photo(s, i):
-    im = fond_photo(i, flou=6)
-    im.alpha_composite(Image.new('RGBA', (W, H), ACC + (178,)))
-    return fin_contenu(im, s, i)
+    d0 = ImageDraw.Draw(Image.new('RGBA', (W, H)))
+    larg = W - 2 * M
+    def pile(dessine, dd):
+        y = 70
+        y += bloc(dd, (M, y), s.get('titre', ''), F_BOLD, 76, larg, BLANC, 1.08, 2, 52, dessine) + 14
+        if s.get('question'):
+            y += bloc(dd, (M, y), s['question'], F_MED, 40, larg, BLANC, 1.3, 3, 32, dessine) + 14
+        return y
+    y_end = pile(False, d0)
+    haut = min(y_end + 10 + 66 + 40, 680)
+    im = compose_photo(i, haut, H - 120)
+    d = ImageDraw.Draw(im)
+    pile(True, d)
+    pw_ = (W - 2 * M - 40) // 3
+    for k, lab in enumerate(['Comment', 'Save', 'Share']):
+        x0 = M + k * (pw_ + 20)
+        d.rounded_rectangle([x0, y_end + 10, x0 + pw_, y_end + 76], radius=33, fill=BLANC)
+        d.text((x0 + pw_ / 2, y_end + 43), lab, font=f(F_BOLD, 30), fill=TXT, anchor='mm')
+    d.text((M, H - 70), '@pattepatte2026', font=f(F_MED, 26), fill=BLANC, anchor='lm')
+    return im
 
 # ---------- sans photo (ancien style) ----------
 def couverture_uni(s, i):
