@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Carrousel educatif (1080x1350) : vraies photos en arriere-plan (une par image si fournie)
+# Carrousel educatif : un design par plateforme
+#   C-JOB-n.jpg = 1080x1350 (Instagram + Facebook)   T-JOB-n.jpg = 1080x1920 (TikTok)
 set -euo pipefail
 [[ "${JOB_ID}" =~ ^[A-Za-z0-9_-]{1,60}$ ]] || { echo "job_id invalide"; exit 1; }
 mkdir -p videos tmp polices
@@ -34,6 +35,8 @@ while read -r k u; do
   telecharger "$u" "tmp/photo_${k}.jpg" || rm -f "tmp/photo_${k}.jpg"
 done < tmp/photos.txt
 echo "photos par image : $(ls tmp/photo_*.jpg 2>/dev/null | wc -l)"
-PHOTOS_DIR=tmp POLICES_DIR=polices python3 carousel.py tmp/spec.json tmp "${JOB_ID}" ${PHOTO}
-cp tmp/C-"${JOB_ID}"-*.jpg videos/
+for FMT in ig tiktok; do
+  FORMAT="$FMT" PHOTOS_DIR=tmp POLICES_DIR=polices python3 carousel.py tmp/spec.json tmp "${JOB_ID}" ${PHOTO}
+done
+cp tmp/C-"${JOB_ID}"-*.jpg tmp/T-"${JOB_ID}"-*.jpg videos/
 ls -la videos/
