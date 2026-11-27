@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Fabrique de carrousels Patte a Patte.
-Version 3 : un design adapte a chaque plateforme (variable FORMAT).
+Version 4 : un design adapte a chaque plateforme (variable FORMAT) ; fond uni (pas de flou),
+accroche en bandes de couleur (mots entre *etoiles* en jaune).
   FORMAT=ig     -> 1080x1350 (4:5) pour Instagram + Facebook  -> C-JOB-n.jpg
   FORMAT=tiktok -> 1080x1920 (9:16) pour TikTok (mode photo)  -> T-JOB-n.jpg
 Avec photo : texte en haut, photo ENTIERE dessous (jamais recadree, jamais cachee).
@@ -161,79 +162,134 @@ def bouton_glisse(d, x1, y0):
     d.line([(ax - 26, ay), (ax, ay)], fill=BLANC, width=5)
     d.polygon([(ax + 6, ay), (ax - 10, ay - 11), (ax - 10, ay + 11)], fill=BLANC)
 
-# ---------- avec photo : texte en haut, photo ENTIERE dessous (le visage n'est jamais cache ni coupe) ----------
-def compose_photo(i, zone_top, zone_bot, sombre=0.5):
-    """Fond = la meme photo floutee et assombrie ; photo nette entiere (sans recadrage) dans la zone libre."""
+# ---------- avec photo : accroche en bandes de couleur en haut, photo ENTIERE dessous, fond uni (pas de flou) ----------
+JAUNE = (255, 222, 60)   # mots mis en valeur dans l'accroche : *mot*
+
+def mots_hook(texte):
+    """Decoupe le texte en mots ; un mot entre *etoiles* est mis en valeur (jaune)."""
+    t = ' '.join(''.join(c for c in str(texte) if ord(c) < 0x2190 and c not in '️‍').split())
+    out, fort = [], False
+    for m in t.split(' '):
+        debut, fin = m.startswith('*'), m.endswith('*') and len(m) > 1
+        if debut:
+            fort = True
+        mot = m.strip('*')
+        if mot:
+            out.append((mot, fort))
+        if fin or (debut and m.endswith('*') and len(m) > 1):
+            fort = False
+    if out and not any(x[1] for x in out):  # rien de marque : on met en valeur les chiffres (#1, 5, 3x...)
+        out = [(m, any(ch.isdigit() for ch in m)) for m, _ in out]
+    return out
+
+def hook(d, xy, texte, sz, larg, max_lignes=4, min_sz=44, dessine=True, fond=None):
+    """Accroche : chaque ligne dans une bande arrondie de couleur, texte blanc, mots forts en jaune."""
+    fond = fond or ACC
+    mots = mots_hook(texte)
+    while True:
+        fnt = f(F_BOLD, sz)
+        esp = d.textlength(' ', font=fnt)
+        lignes, cur, w = [], [], 0
+        for m, fort in mots:
+            lm = d.textlength(m, font=fnt)
+            if cur and w + esp + lm > larg - 36:
+                lignes.append(cur); cur, w = [], 0
+            w = w + (esp if cur else 0) + lm
+            cur.append((m, fort, lm))
+        if cur:
+            lignes.append(cur)
+        if len(lignes) <= max_lignes or sz <= min_sz:
+            break
+        sz -= 4
+    pas = int(sz * 1.28)
+    y = xy[1]
+    for ligne in lignes[:max_lignes]:
+        if dessine:
+            lw = sum(x[2] for x in ligne) + esp * (len(ligne) - 1)
+            d.rounded_rectangle([xy[0], y, xy[0] + lw + 36, y + pas - 6], radius=int(sz * 0.32), fill=fond)
+            x = xy[0] + 18
+            for m, fort, lm in ligne:
+                d.text((x, y + (pas - 6) / 2), m, font=fnt, fill=JAUNE if fort else BLANC, anchor='lm')
+                x += lm + esp
+        y += pas
+    return y - xy[1]
+
+def compose_photo(i, zone_top, zone_bot):
+    """Fond uni de couleur (pas de flou) ; photo nette ENTIERE (sans recadrage) avec cadre blanc et ombre douce."""
     p = PHOTOS[i] if i in PHOTOS else PHOTO
-    bg = ImageOps.fit(p, (W, H), Image.LANCZOS, centering=(0.5, 0.45)).filter(ImageFilter.GaussianBlur(30))
-    bg = ImageEnhance.Brightness(bg).enhance(1 - sombre)
-    im = bg.convert('RGBA')
-    zw = PX1 - PX0
-    zh = max(200, int(zone_bot - zone_top))
+    im = Image.new('RGBA', (W, H), FOND + (255,))
+    b = 12  # cadre blanc
+    zx0, zx1 = max(PX0, M - 24), min(PX1, W - ZR + 24)
+    zw = zx1 - zx0 - 2 * b
+    zh = max(200, int(zone_bot - zone_top) - 2 * b)
     pw, ph = p.size
     sc = min(zw / pw, zh / ph)
     nw, nh = max(1, int(pw * sc)), max(1, int(ph * sc))
     q = ImageEnhance.Color(p.resize((nw, nh), Image.LANCZOS)).enhance(1.1).convert('RGBA')
-    x, y = PX0 + (zw - nw) // 2, int(zone_top + (zh - nh) / 2)
+    x, y = zx0 + (zx1 - zx0 - nw) // 2, int(zone_top + (zone_bot - zone_top - nh) / 2)
+    ombre = Image.new('RGBA', (W, H), (0, 0, 0, 0))
+    ImageDraw.Draw(ombre).rounded_rectangle([x - b + 6, y - b + 14, x + nw + b + 6, y + nh + b + 14], radius=40, fill=(0, 0, 0, 70))
+    im.alpha_composite(ombre.filter(ImageFilter.GaussianBlur(14)))
+    ImageDraw.Draw(im).rounded_rectangle([x - b, y - b, x + nw + b, y + nh + b], radius=40, fill=BLANC)
     masque = Image.new('L', (nw, nh), 0)
-    ImageDraw.Draw(masque).rounded_rectangle([0, 0, nw - 1, nh - 1], radius=(36 if nw < W - 4 else 0), fill=255)
+    ImageDraw.Draw(masque).rounded_rectangle([0, 0, nw - 1, nh - 1], radius=30, fill=255)
     im.paste(q, (x, y), masque)
     return im
 
 def couverture_photo(s, i):
     d0 = ImageDraw.Draw(Image.new('RGBA', (W, H)))
-    y0 = ZT + 84 + 80 + 30
-    h_t = bloc(d0, (M, 0), s.get('titre', ''), F_BOLD, 88, LARG, BLANC, 1.06, 4, 60, dessine=False)
-    h_en = (bloc(d0, (M, 0), s['titre_en'], F_MED, 36, LARG, BLANC, 1.2, 2, dessine=False) + 14) if s.get('titre_en') else 0
-    haut = min(y0 + h_t + h_en + 40, ZT + int(UTILE * 0.52))
+    y0 = ZT + 84 + 80 + 26
+    h_t = hook(d0, (M, y0), s.get('titre', ''), 84, LARG, 4, 56, dessine=False)
+    h_en = (bloc(d0, (M, 0), s['titre_en'], F_MED, 36, LARG, TXT, 1.2, 2, dessine=False) + 14) if s.get('titre_en') else 0
+    haut = min(y0 + h_t + h_en + 36, ZT + int(UTILE * 0.52))
     im = compose_photo(i, haut, H - ZB - 175)
     d = ImageDraw.Draw(im)
-    pastille(d, (M, ZT + 84), str(spec.get('categorie', 'ASTUCE')).upper()[:20], ACC, BLANC)
-    bloc(d, (M, y0), s.get('titre', ''), F_BOLD, 88, LARG, BLANC, 1.06, 4, 60)
+    pastille(d, (M, ZT + 84), str(spec.get('categorie', 'ASTUCE')).upper()[:20], TXT, BLANC)
+    hook(d, (M, y0), s.get('titre', ''), 84, LARG, 4, 56)
     if s.get('titre_en'):
-        bloc(d, (M, y0 + h_t + 14), s['titre_en'], F_MED, 36, LARG, (225, 225, 225), 1.2, 2)
+        bloc(d, (M, y0 + h_t + 10), s['titre_en'], F_MED, 36, LARG, TXT, 1.2, 2)
     e = emoji_img(s.get('emoji'), 110)
     if e:
-        coller(im, e, (W - ZR - e.width, ZT + 70))
+        coller(im, e, (W - ZR - e.width, ZT + 66))
     d = ImageDraw.Draw(im)
     bouton_glisse(d, W - ZR, H - ZB - 150)
-    pied(d, i, BLANC, (200, 200, 200))
+    pied(d, i)
     return im
 
 def point_photo(s, i, num):
     d0 = ImageDraw.Draw(Image.new('RGBA', (W, H)))
-    xt = M + 120
-    lt = LARG - 120 - 130
+    xt = M + 116
+    lt = LARG - 116 - 110
     def pile(dessine, dd):
-        y = ZT + 64
-        ht = bloc(dd, (xt, y), s.get('titre', ''), F_BOLD, 64, lt, BLANC, 1.1, 3, 44, dessine)
-        y += max(ht, 100) + 8
+        y = ZT + 60
+        ht = hook(dd, (xt, y), s.get('titre', ''), 58, lt, 3, 40, dessine)
+        y += max(ht, 96) + 10
         if s.get('titre_en'):
-            y += bloc(dd, (M, y), s['titre_en'], F_MED, 30, LARG, (210, 225, 255), 1.2, 1, 26, dessine) + 6
-        y += 12
-        y += bloc(dd, (M, y), s.get('texte', ''), F_REG, 40, LARG, (240, 240, 240), 1.32, 5, 30, dessine)
+            y += bloc(dd, (M, y), s['titre_en'], F_MED, 30, LARG, ACC, 1.2, 1, 26, dessine) + 6
+        y += 8
+        y += bloc(dd, (M, y), s.get('texte', ''), F_MED, 40, LARG, TXT, 1.32, 5, 30, dessine)
         return y
     y_end = pile(False, d0)
-    haut = min(max(y_end + 40, ZT + 380), ZT + int(UTILE * 0.49))
+    haut = min(max(y_end + 34, ZT + 380), ZT + int(UTILE * 0.49))
     im = compose_photo(i, haut, H - ZB - 120)
     d = ImageDraw.Draw(im)
-    r = 46; cx, cy = M + r, ZT + 64 + r
-    d.ellipse([cx - r, cy - r, cx + r, cy + r], fill=ACC, outline=BLANC, width=6)
-    d.text((cx, cy + 2), str(num), font=f(F_BOLD, 58), fill=BLANC, anchor='mm')
+    r = 46; cx, cy = M + r, ZT + 60 + r
+    d.ellipse([cx - r, cy - r, cx + r, cy + r], fill=TXT, outline=BLANC, width=6)
+    d.text((cx, cy + 2), str(num), font=f(F_BOLD, 58), fill=JAUNE, anchor='mm')
     pile(True, d)
-    e = emoji_img(s.get('emoji'), 100)
+    e = emoji_img(s.get('emoji'), 96)
     if e:
-        coller(im, e, (W - ZR - e.width, ZT + 64))
-    pied(ImageDraw.Draw(im), i, BLANC, (200, 200, 200))
+        coller(im, e, (W - ZR - e.width, ZT + 60))
+    pied(ImageDraw.Draw(im), i)
     return im
 
 def fin_photo(s, i):
     d0 = ImageDraw.Draw(Image.new('RGBA', (W, H)))
     def pile(dessine, dd):
         y = ZT + 70
-        y += bloc(dd, (M, y), s.get('titre', ''), F_BOLD, 76, LARG, BLANC, 1.08, 2, 52, dessine) + 14
+        y += hook(dd, (M, y), s.get('titre', ''), 72, LARG, 2, 50, dessine) + 14
         if s.get('question'):
-            y += bloc(dd, (M, y), s['question'], F_MED, 40, LARG, BLANC, 1.3, 3, 32, dessine) + 14
+            y += bloc(dd, (M, y), s['question'], F_MED, 40, LARG, TXT, 1.3, 3, 32, dessine) + 14
         return y
     y_end = pile(False, d0)
     haut = min(y_end + 10 + 66 + 40, ZT + int(UTILE * 0.5))
@@ -243,9 +299,9 @@ def fin_photo(s, i):
     pw_ = (LARG - 40) // 3
     for k, lab in enumerate(['Comment', 'Save', 'Share']):
         x0 = M + k * (pw_ + 20)
-        d.rounded_rectangle([x0, y_end + 10, x0 + pw_, y_end + 76], radius=33, fill=BLANC)
-        d.text((x0 + pw_ / 2, y_end + 43), lab, font=f(F_BOLD, 30), fill=TXT, anchor='mm')
-    d.text((M, Y_PIED), PSEUDO, font=f(F_MED, 26), fill=BLANC, anchor='lm')
+        d.rounded_rectangle([x0, y_end + 10, x0 + pw_, y_end + 76], radius=33, fill=TXT)
+        d.text((x0 + pw_ / 2, y_end + 43), lab, font=f(F_BOLD, 30), fill=BLANC, anchor='mm')
+    d.text((M, Y_PIED), PSEUDO, font=f(F_MED, 26), fill=DOUX, anchor='lm')
     return im
 
 # ---------- sans photo (ancien style) ----------
