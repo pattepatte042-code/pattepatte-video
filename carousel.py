@@ -1,38 +1,36 @@
 #!/usr/bin/env python3
-"""Fabrique de carrousels Patte a Patte.
-Version 4 : un design adapte a chaque plateforme (variable FORMAT) ; fond uni (pas de flou),
-accroche en bandes de couleur (mots entre *etoiles* en jaune).
-  FORMAT=ig     -> 1080x1350 (4:5) pour Instagram + Facebook  -> C-JOB-n.jpg
-  FORMAT=tiktok -> 1080x1920 (9:16) pour TikTok (mode photo)  -> T-JOB-n.jpg
-Avec photo : texte en haut, photo ENTIERE dessous (jamais recadree, jamais cachee).
-TikTok : rien d'important dans les zones couvertes par l'appli
-(220 px en haut, 480 px en bas, 140 px a droite).
-Sans photo : ancien style (fond uni colore).
+"""Fabrique de carrousels Patte a Patte - version 5 (style plein ecran).
+Chaque image = UNE photo en plein ecran + UN bloc de texte. Rien d'autre.
+Le texte est place au-dessus de la tete ou sous le menton, jamais sur le visage
+(position du visage donnee par Gemini : slide.visage = [ymin, xmin, ymax, xmax] sur 0-1000).
+  FORMAT=ig     -> 1080x1350 (Instagram + Facebook) -> C-JOB-n.jpg
+  FORMAT=tiktok -> 1080x1920 (TikTok, zones de l'appli laissees libres) -> T-JOB-n.jpg
+Bloc de texte (bandes arrondies, centrees) :
+  titre    : bande de couleur, texte blanc ; *mots* en jaune ; les points sont numerotes « 2. ... »
+  texte    : bandes blanches, texte fonce
+  chute    : bande orange, texte blanc (phrase choc, facultative)
+  question : (fin) bandes blanches ; puis bande orange « Follow @... »
 Usage : python3 carousel.py spec.json sortie_dir JOB [photo.jpg]
-spec = {"theme": "menthe|corail|ciel|soleil|lavande",
-        "categorie": "CHIEN",
-        "slides": [
-          {"type": "couverture", "titre": "...", "titre_en": "...", "emoji": "🐕"},
-          {"type": "point", "titre": "...", "texte": "...", "titre_en": "...", "emoji": "📦"},
-          {"type": "fin", "titre": "...", "question": "...", "titre_en": "...", "emoji": "💬"}]}
 """
 import sys, os, json
-from PIL import Image, ImageDraw, ImageFont, ImageOps, ImageFilter, ImageEnhance
+from PIL import Image, ImageDraw, ImageFont, ImageOps, ImageEnhance
 
 FORMAT = os.environ.get('FORMAT', 'ig').strip().lower()
 if FORMAT == 'tiktok':
     W, H = 1080, 1920
     ZT, ZB, ZL, ZR = 220, 480, 84, 140   # zones couvertes par TikTok : haut, bas, gauche, droite
-    PREFIXE, PSEUDO, POINTS = 'T', '@pattepatte3', False
+    PREFIXE, PSEUDO = 'T', '@pattepatte3'
+    ECHELLE, HAUT_SUP = 0.88, 10
 else:
     W, H = 1080, 1350
-    ZT, ZB, ZL, ZR = 0, 0, 84, 84        # 4:5 ; marges 84 px = sur aussi pour la grille 3:4
-    PREFIXE, PSEUDO, POINTS = 'C', '@pattepatte2026', True
-M = ZL                                    # marge de gauche du texte
-LARG = W - ZL - ZR                        # largeur utile du texte
-UTILE = H - ZT - ZB                       # hauteur utile
-PX0, PX1 = (0, W) if FORMAT != 'tiktok' else (ZL, W - ZR)   # zone horizontale de la photo
-Y_PIED = H - ZB - 70
+    ZT, ZB, ZL, ZR = 0, 0, 70, 70
+    PREFIXE, PSEUDO = 'C', '@pattepatte2026'
+    ECHELLE, HAUT_SUP = 1.0, 90
+LARG = W - ZL - ZR                 # largeur maximale d'une bande
+CX = ZL + LARG / 2                 # centre horizontal du texte
+HAUT_MIN = ZT + HAUT_SUP           # le texte commence au plus haut ici
+BAS_MAX = H - ZB - 70              # le texte finit au plus bas ici
+MARGE_VISAGE = 30                  # espace minimum entre texte et visage
 
 spec_path, out, job = sys.argv[1], sys.argv[2], sys.argv[3]
 photo = sys.argv[4] if len(sys.argv) > 4 and os.path.exists(sys.argv[4]) else None
@@ -46,22 +44,120 @@ def police(nom):
         if d and os.path.exists(p):
             return p
     return '/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf'
-F_BOLD, F_MED, F_REG = police('Poppins-Bold.ttf'), police('Poppins-Medium.ttf'), police('Poppins-Regular.ttf')
-EMOJI = next((p for p in ['/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf'] if os.path.exists(p)), None)
+F_BOLD, F_MED = police('Poppins-Bold.ttf'), police('Poppins-Medium.ttf')
 def f(p, sz):
     return ImageFont.truetype(p, sz)
 
-THEMES = {  # fond, carte, accent, texte, texte doux
-    'menthe':  ((214, 240, 228), (255, 255, 255), (22, 122, 94), (20, 46, 40), (70, 100, 92)),
-    'corail':  ((255, 226, 214), (255, 255, 255), (222, 82, 60), (58, 30, 24), (120, 80, 70)),
-    'ciel':    ((218, 234, 252), (255, 255, 255), (36, 99, 200), (20, 36, 66), (80, 98, 130)),
-    'soleil':  ((255, 239, 196), (255, 255, 255), (214, 128, 0), (60, 42, 10), (120, 95, 50)),
-    'lavande': ((232, 225, 252), (255, 255, 255), (104, 72, 200), (36, 26, 70), (96, 86, 130)),
+THEMES = {  # couleur de la bande de titre
+    'menthe': (18, 120, 92), 'corail': (214, 72, 52), 'ciel': (36, 70, 210),
+    'soleil': (196, 110, 0), 'lavande': (98, 66, 196),
 }
-FOND, CARTE, ACC, TXT, DOUX = THEMES.get(spec.get('theme', 'menthe'), THEMES['menthe'])
+ACC = THEMES.get(spec.get('theme', 'ciel'), THEMES['ciel'])
+ORANGE = (236, 152, 14)
+JAUNE = (255, 222, 60)
+BLANC = (255, 255, 255)
+FONCE = (22, 26, 40)
 slides = spec['slides'][:8]
 N = len(slides)
-BLANC = (255, 255, 255)
+
+def propre(t):
+    """Retire les emoji (la police n'en a pas) et les espaces en trop."""
+    return ' '.join(''.join(c for c in str(t or '') if ord(c) < 0x2190 and c not in '️‍').split())
+
+def mots(texte, marquer_chiffres=False):
+    """Liste de (mot, fort). Le texte entre *etoiles* est fort (jaune), meme avec une ponctuation collee."""
+    out, fort = [], False
+    for m in propre(texte).split(' '):
+        if not m:
+            continue
+        mot, f_mot = '', False
+        for c in m:
+            if c == '*':
+                fort = not fort
+                continue
+            mot += c
+            f_mot = f_mot or fort
+        if mot:
+            out.append((mot, f_mot))
+    if marquer_chiffres and out and not any(x[1] for x in out):
+        out = [(m, any(ch.isdigit() for ch in m)) for m, _ in out]
+    return out
+
+def couper(d, liste, fnt, larg):
+    esp = d.textlength(' ', font=fnt)
+    lignes, cur, w = [], [], 0
+    for m, fort in liste:
+        lm = d.textlength(m, font=fnt)
+        if cur and w + esp + lm > larg:
+            lignes.append(cur); cur, w = [], 0
+        w = w + (esp if cur else 0) + lm
+        cur.append((m, fort, lm))
+    if cur:
+        lignes.append(cur)
+    return lignes, esp
+
+D0 = ImageDraw.Draw(Image.new('RGB', (10, 10)))
+PAD_X, PAD_Y, ECART = 26, 12, 10
+
+def bandes(texte, police_, sz, fond, encre, max_lignes, min_sz, marquer=False):
+    """Prepare un groupe de bandes. Retourne (lignes, police, hauteur d'une bande, fond, encre)."""
+    liste = mots(texte, marquer)
+    if not liste:
+        return None
+    sz, min_sz = int(sz * ECHELLE), int(min_sz * ECHELLE)
+    while True:
+        fnt = f(police_, sz)
+        lignes, esp = couper(D0, liste, fnt, LARG - 2 * PAD_X)
+        if len(lignes) <= max_lignes or sz <= min_sz:
+            break
+        sz -= 4
+    return {'lignes': lignes[:max_lignes], 'fnt': fnt, 'esp': esp, 'h': int(sz * 1.18) + 2 * PAD_Y, 'fond': fond, 'encre': encre}
+
+def groupes_du_slide(s, num):
+    g = []
+    t = s.get('type', 'point')
+    titre = propre(s.get('titre'))
+    if t == 'point' and titre and not titre[:3].strip('*').split('.')[0].isdigit():
+        titre = '%s. %s' % (num, s.get('titre', ''))
+    else:
+        titre = s.get('titre', '')
+    if t == 'couverture':
+        g.append(bandes(titre, F_BOLD, 76, ACC, BLANC, 3, 52, marquer=True))
+        if s.get('texte'):
+            g.append(bandes(s['texte'], F_MED, 42, BLANC, FONCE, 2, 32))
+        if s.get('chute'):
+            g.append(bandes(s['chute'], F_BOLD, 46, ORANGE, BLANC, 1, 32))
+    elif t == 'fin':
+        g.append(bandes(titre, F_BOLD, 66, ACC, BLANC, 2, 46, marquer=True))
+        if s.get('question'):
+            g.append(bandes(s['question'], F_MED, 42, BLANC, FONCE, 3, 30))
+        g.append(bandes(s.get('chute') or ('Follow ' + PSEUDO), F_BOLD, 46, ORANGE, BLANC, 1, 32))
+    else:
+        g.append(bandes(titre, F_BOLD, 62, ACC, BLANC, 2, 44))
+        if s.get('texte'):
+            g.append(bandes(s['texte'], F_MED, 42, BLANC, FONCE, 3, 30))
+        if s.get('chute'):
+            g.append(bandes(s['chute'], F_BOLD, 46, ORANGE, BLANC, 1, 32))
+    return [x for x in g if x]
+
+def hauteur(groupes):
+    h = 0
+    for k, gr in enumerate(groupes):
+        h += len(gr['lignes']) * (gr['h'] + ECART) + (14 if k < len(groupes) - 1 else 0)
+    return h - ECART
+
+def dessiner(d, groupes, y):
+    for k, gr in enumerate(groupes):
+        for ligne in gr['lignes']:
+            lw = sum(x[2] for x in ligne) + gr['esp'] * (len(ligne) - 1)
+            x0 = CX - lw / 2 - PAD_X
+            d.rounded_rectangle([x0, y, x0 + lw + 2 * PAD_X, y + gr['h']], radius=16, fill=gr['fond'])
+            x = x0 + PAD_X
+            for m, fort, lm in ligne:
+                d.text((x, y + gr['h'] / 2), m, font=gr['fnt'], fill=JAUNE if (fort and gr['fond'] != BLANC) else gr['encre'], anchor='lm')
+                x += lm + gr['esp']
+            y += gr['h'] + ECART
+        y += 14
 
 def ouvrir(chemin):
     try:
@@ -70,9 +166,8 @@ def ouvrir(chemin):
         return None
 
 PHOTO = ouvrir(photo) if photo else None
-# photos propres a chaque image (vraies photos differentes) : PHOTOS_DIR/photo_<k>.jpg (k = 1..N)
-PHOTOS_DIR = os.environ.get('PHOTOS_DIR', '')
 PHOTOS = {}
+PHOTOS_DIR = os.environ.get('PHOTOS_DIR', '')
 if PHOTOS_DIR:
     for k in range(1, 9):
         p = os.path.join(PHOTOS_DIR, 'photo_%d.jpg' % k)
@@ -80,313 +175,71 @@ if PHOTOS_DIR:
             im_k = ouvrir(p)
             if im_k is not None:
                 PHOTOS[k - 1] = im_k
-if PHOTO is None and PHOTOS:
-    PHOTO = PHOTOS[min(PHOTOS)]
 
-def emoji_img(ch, taille):
-    if not EMOJI or not ch:
-        return None
+def lire_boite(v):
     try:
-        fe = ImageFont.truetype(EMOJI, 109)
-        im = Image.new('RGBA', (160, 160), (0, 0, 0, 0))
-        ImageDraw.Draw(im).text((80, 80), ch, font=fe, embedded_color=True, anchor='mm')
-        bb = im.getbbox()
-        if not bb:
-            return None
-        im = im.crop(bb)
-        r = taille / max(im.size)
-        return im.resize((max(1, int(im.width * r)), max(1, int(im.height * r))), Image.LANCZOS)
+        b = [float(x) for x in (v.split(',') if isinstance(v, str) else v)]
+        if len(b) == 4 and b[2] > b[0] and b[3] > b[1]:
+            return [max(0.0, min(1000.0, x)) / 1000 for x in b]
     except Exception:
-        return None
+        pass
+    return None
 
-def wrap_px(d, texte, fnt, larg):
-    mots, lignes, cur = str(texte).split(), [], ''
-    for m in mots:
-        essai = (cur + ' ' + m).strip()
-        if d.textlength(essai, font=fnt) <= larg or not cur:
-            cur = essai
-        else:
-            lignes.append(cur); cur = m
-    if cur:
-        lignes.append(cur)
-    return lignes
-
-def bloc(d, xy, texte, chemin, sz, larg, couleur, interligne=1.12, max_lignes=6, min_sz=30, dessine=True, ombre=False):
-    """Ecrit un paragraphe ; reduit la taille si trop de lignes. Retourne la hauteur utilisee."""
-    # la police Poppins n'a pas d'emoji : on les retire du texte (sinon un carre vide s'affiche)
-    texte = ' '.join(''.join(c for c in str(texte) if ord(c) < 0x2190 and c not in '️‍').split())
-    while True:
-        fnt = f(chemin, sz)
-        lignes = wrap_px(d, texte, fnt, larg)
-        if len(lignes) <= max_lignes or sz <= min_sz:
-            break
-        sz -= 4
-    y = xy[1]
-    for l in lignes[:max_lignes]:
-        if dessine:
-            if ombre:
-                d.text((xy[0] + 3, y + 3), l, font=fnt, fill=(0, 0, 0, 150))
-            d.text((xy[0], y), l, font=fnt, fill=couleur)
-        y += int(sz * interligne)
-    return y - xy[1]
-
-def pied(d, i, couleur=None, fond_points=None):
-    couleur = couleur or DOUX
-    d.text((M, Y_PIED), PSEUDO, font=f(F_MED, 26), fill=couleur, anchor='lm')
-    if not POINTS:  # TikTok affiche deja sa propre barre de progression
-        return
-    x0 = W - ZR - (N - 1) * 26
-    for k in range(N):
-        r = 7 if k == i else 5
-        inactif = fond_points or tuple(int(a * 0.5 + b * 0.5) for a, b in zip(DOUX, FOND))
-        d.ellipse([x0 + k * 26 - r, Y_PIED - r, x0 + k * 26 + r, Y_PIED + r], fill=ACC if k == i else inactif)
-
-def pastille(d, xy, texte, fond, couleur, sz=28):
-    fp = f(F_BOLD, sz)
-    w = d.textlength(texte, font=fp)
-    x, y = xy
-    d.rounded_rectangle([x, y, x + w + 44, y + sz + 26], radius=(sz + 26) // 2, fill=fond)
-    d.text((x + 22, y + (sz + 26) / 2), texte, font=fp, fill=couleur, anchor='lm')
-    return x + w + 44
-
-def coller(im, motif, xy):
-    if motif is not None:
-        im.alpha_composite(motif, (int(xy[0]), int(xy[1])))
-
-def bouton_glisse(d, x1, y0):
-    fp = f(F_BOLD, 28); txt = 'Swipe'; w = d.textlength(txt, font=fp)
-    x0 = x1 - w - 100
-    d.rounded_rectangle([x0, y0, x1, y0 + 58], radius=29, fill=ACC)
-    d.text((x0 + 28, y0 + 29), txt, font=fp, fill=BLANC, anchor='lm')
-    ax = x1 - 34; ay = y0 + 29
-    d.line([(ax - 26, ay), (ax, ay)], fill=BLANC, width=5)
-    d.polygon([(ax + 6, ay), (ax - 10, ay - 11), (ax - 10, ay + 11)], fill=BLANC)
-
-# ---------- avec photo : accroche en bandes de couleur en haut, photo ENTIERE dessous, fond uni (pas de flou) ----------
-JAUNE = (255, 222, 60)   # mots mis en valeur dans l'accroche : *mot*
-
-def mots_hook(texte):
-    """Decoupe le texte en mots ; un mot entre *etoiles* est mis en valeur (jaune)."""
-    t = ' '.join(''.join(c for c in str(texte) if ord(c) < 0x2190 and c not in '️‍').split())
-    out, fort = [], False
-    for m in t.split(' '):
-        debut, fin = m.startswith('*'), m.endswith('*') and len(m) > 1
-        if debut:
-            fort = True
-        mot = m.strip('*')
-        if mot:
-            out.append((mot, fort))
-        if fin or (debut and m.endswith('*') and len(m) > 1):
-            fort = False
-    if out and not any(x[1] for x in out):  # rien de marque : on met en valeur les chiffres (#1, 5, 3x...)
-        out = [(m, any(ch.isdigit() for ch in m)) for m, _ in out]
-    return out
-
-def hook(d, xy, texte, sz, larg, max_lignes=4, min_sz=44, dessine=True, fond=None):
-    """Accroche : chaque ligne dans une bande arrondie de couleur, texte blanc, mots forts en jaune."""
-    fond = fond or ACC
-    mots = mots_hook(texte)
-    while True:
-        fnt = f(F_BOLD, sz)
-        esp = d.textlength(' ', font=fnt)
-        lignes, cur, w = [], [], 0
-        for m, fort in mots:
-            lm = d.textlength(m, font=fnt)
-            if cur and w + esp + lm > larg - 36:
-                lignes.append(cur); cur, w = [], 0
-            w = w + (esp if cur else 0) + lm
-            cur.append((m, fort, lm))
-        if cur:
-            lignes.append(cur)
-        if len(lignes) <= max_lignes or sz <= min_sz:
-            break
-        sz -= 4
-    pas = int(sz * 1.28)
-    y = xy[1]
-    for ligne in lignes[:max_lignes]:
-        if dessine:
-            lw = sum(x[2] for x in ligne) + esp * (len(ligne) - 1)
-            d.rounded_rectangle([xy[0], y, xy[0] + lw + 36, y + pas - 6], radius=int(sz * 0.32), fill=fond)
-            x = xy[0] + 18
-            for m, fort, lm in ligne:
-                d.text((x, y + (pas - 6) / 2), m, font=fnt, fill=JAUNE if fort else BLANC, anchor='lm')
-                x += lm + esp
-        y += pas
-    return y - xy[1]
-
-def compose_photo(i, zone_top, zone_bot):
-    """Fond uni de couleur (pas de flou) ; photo nette ENTIERE (sans recadrage) avec cadre blanc et ombre douce."""
-    p = PHOTOS[i] if i in PHOTOS else PHOTO
-    im = Image.new('RGBA', (W, H), FOND + (255,))
-    b = 12  # cadre blanc
-    zx0, zx1 = max(PX0, M - 24), min(PX1, W - ZR + 24)
-    zw = zx1 - zx0 - 2 * b
-    zh = max(200, int(zone_bot - zone_top) - 2 * b)
+def composer(p, boite, h_txt):
+    """Photo en plein ecran (sans flou ni cadre) + position du texte qui evite le visage."""
     pw, ph = p.size
-    sc = min(zw / pw, zh / ph)
-    nw, nh = max(1, int(pw * sc)), max(1, int(ph * sc))
-    q = ImageEnhance.Color(p.resize((nw, nh), Image.LANCZOS)).enhance(1.1).convert('RGBA')
-    x, y = zx0 + (zx1 - zx0 - nw) // 2, int(zone_top + (zone_bot - zone_top - nh) / 2)
-    ombre = Image.new('RGBA', (W, H), (0, 0, 0, 0))
-    ImageDraw.Draw(ombre).rounded_rectangle([x - b + 6, y - b + 14, x + nw + b + 6, y + nh + b + 14], radius=40, fill=(0, 0, 0, 70))
-    im.alpha_composite(ombre.filter(ImageFilter.GaussianBlur(14)))
-    ImageDraw.Draw(im).rounded_rectangle([x - b, y - b, x + nw + b, y + nh + b], radius=40, fill=BLANC)
-    masque = Image.new('L', (nw, nh), 0)
-    ImageDraw.Draw(masque).rounded_rectangle([0, 0, nw - 1, nh - 1], radius=30, fill=255)
-    im.paste(q, (x, y), masque)
-    return im
+    sc = max(W / pw, H / ph)
+    nw, nh = int(round(pw * sc)), int(round(ph * sc))
+    if boite is None:  # visage inconnu : on suppose un visage au centre
+        boite = [0.35, 0.25, 0.85, 0.75]
+    fy0, fx0, fy1, fx1 = boite[0] * nh, boite[1] * nw, boite[2] * nh, boite[3] * nw
+    # horizontal : visage centre dans la zone utile
+    ox = min(0, max(W - nw, CX - (fx0 + fx1) / 2))
+    # 1) texte au-dessus de la tete
+    y_txt = HAUT_MIN
+    oy = min(0, max(H - nh, y_txt + h_txt + MARGE_VISAGE - fy0))
+    if fy0 + oy >= y_txt + h_txt + MARGE_VISAGE - 1:
+        # on descend le texte vers la tete si la place est grande (comme un vrai post)
+        libre = (fy0 + oy) - MARGE_VISAGE - h_txt
+        y_txt = max(HAUT_MIN, min(libre, HAUT_MIN + 80))
+        mode = 'haut'
+    else:
+        # 2) texte sous le menton
+        oy2 = min(0, max(H - nh, HAUT_MIN - fy0))
+        y2 = fy1 + oy2 + MARGE_VISAGE
+        if y2 + h_txt <= BAS_MAX:
+            oy, y_txt, mode = oy2, max(y2, (y2 + BAS_MAX - h_txt) / 2 - 60), 'bas'
+        else:
+            # 3) pas assez de place : on choisit le cote qui couvre le moins le visage
+            oy_h = 0 if nh >= H else 0
+            gene_h = max(0, HAUT_MIN + h_txt + MARGE_VISAGE - (fy0 + oy_h))
+            oy_b = H - nh
+            gene_b = max(0, (fy1 + oy_b) + MARGE_VISAGE + h_txt - BAS_MAX)
+            if gene_h <= gene_b:
+                oy, y_txt, mode = oy_h, HAUT_MIN, 'serre_haut'
+            else:
+                oy, y_txt, mode = oy_b, BAS_MAX - h_txt, 'serre_bas'
+    im = p.resize((nw, nh), Image.LANCZOS)
+    im = ImageEnhance.Color(im).enhance(1.08)
+    canvas = Image.new('RGB', (W, H), FONCE)
+    canvas.paste(im, (int(ox), int(oy)))
+    return canvas, int(y_txt), mode
 
-def couverture_photo(s, i):
-    d0 = ImageDraw.Draw(Image.new('RGBA', (W, H)))
-    y0 = ZT + 84 + 80 + 26
-    h_t = hook(d0, (M, y0), s.get('titre', ''), 84, LARG, 4, 56, dessine=False)
-    h_en = (bloc(d0, (M, 0), s['titre_en'], F_MED, 36, LARG, TXT, 1.2, 2, dessine=False) + 14) if s.get('titre_en') else 0
-    haut = min(y0 + h_t + h_en + 36, ZT + int(UTILE * 0.52))
-    im = compose_photo(i, haut, H - ZB - 175)
-    d = ImageDraw.Draw(im)
-    pastille(d, (M, ZT + 84), str(spec.get('categorie', 'ASTUCE')).upper()[:20], TXT, BLANC)
-    hook(d, (M, y0), s.get('titre', ''), 84, LARG, 4, 56)
-    if s.get('titre_en'):
-        bloc(d, (M, y0 + h_t + 10), s['titre_en'], F_MED, 36, LARG, TXT, 1.2, 2)
-    e = emoji_img(s.get('emoji'), 110)
-    if e:
-        coller(im, e, (W - ZR - e.width, ZT + 66))
-    d = ImageDraw.Draw(im)
-    bouton_glisse(d, W - ZR, H - ZB - 150)
-    pied(d, i)
-    return im
-
-def point_photo(s, i, num):
-    d0 = ImageDraw.Draw(Image.new('RGBA', (W, H)))
-    xt = M + 116
-    lt = LARG - 116 - 110
-    def pile(dessine, dd):
-        y = ZT + 60
-        ht = hook(dd, (xt, y), s.get('titre', ''), 58, lt, 3, 40, dessine)
-        y += max(ht, 96) + 10
-        if s.get('titre_en'):
-            y += bloc(dd, (M, y), s['titre_en'], F_MED, 30, LARG, ACC, 1.2, 1, 26, dessine) + 6
-        y += 8
-        y += bloc(dd, (M, y), s.get('texte', ''), F_MED, 40, LARG, TXT, 1.32, 5, 30, dessine)
-        return y
-    y_end = pile(False, d0)
-    haut = min(max(y_end + 34, ZT + 380), ZT + int(UTILE * 0.49))
-    im = compose_photo(i, haut, H - ZB - 120)
-    d = ImageDraw.Draw(im)
-    r = 46; cx, cy = M + r, ZT + 60 + r
-    d.ellipse([cx - r, cy - r, cx + r, cy + r], fill=TXT, outline=BLANC, width=6)
-    d.text((cx, cy + 2), str(num), font=f(F_BOLD, 58), fill=JAUNE, anchor='mm')
-    pile(True, d)
-    e = emoji_img(s.get('emoji'), 96)
-    if e:
-        coller(im, e, (W - ZR - e.width, ZT + 60))
-    pied(ImageDraw.Draw(im), i)
-    return im
-
-def fin_photo(s, i):
-    d0 = ImageDraw.Draw(Image.new('RGBA', (W, H)))
-    def pile(dessine, dd):
-        y = ZT + 70
-        y += hook(dd, (M, y), s.get('titre', ''), 72, LARG, 2, 50, dessine) + 14
-        if s.get('question'):
-            y += bloc(dd, (M, y), s['question'], F_MED, 40, LARG, TXT, 1.3, 3, 32, dessine) + 14
-        return y
-    y_end = pile(False, d0)
-    haut = min(y_end + 10 + 66 + 40, ZT + int(UTILE * 0.5))
-    im = compose_photo(i, haut, H - ZB - 120)
-    d = ImageDraw.Draw(im)
-    pile(True, d)
-    pw_ = (LARG - 40) // 3
-    for k, lab in enumerate(['Comment', 'Save', 'Share']):
-        x0 = M + k * (pw_ + 20)
-        d.rounded_rectangle([x0, y_end + 10, x0 + pw_, y_end + 76], radius=33, fill=TXT)
-        d.text((x0 + pw_ / 2, y_end + 43), lab, font=f(F_BOLD, 30), fill=BLANC, anchor='mm')
-    d.text((M, Y_PIED), PSEUDO, font=f(F_MED, 26), fill=DOUX, anchor='lm')
-    return im
-
-# ---------- sans photo (ancien style) ----------
-def couverture_uni(s, i):
-    im = Image.new('RGBA', (W, H), FOND + (255,)); d = ImageDraw.Draw(im)
-    pastille(d, (M, ZT + 84), str(spec.get('categorie', 'ASTUCE')).upper()[:20], ACC, BLANC)
-    y = ZT + 190
-    y += bloc(d, (M, y), s.get('titre', ''), F_BOLD, 92, LARG, TXT, 1.08, 4, 64) + 10
-    if s.get('titre_en'):
-        y += 14 + bloc(d, (M, y + 14), s['titre_en'], F_MED, 38, LARG, DOUX, 1.2, 2) + 10
-    top, bas = max(y + 40, ZT + 640), H - ZB - 140
-    d.rounded_rectangle([M, top, W - ZR, bas], radius=44, fill=CARTE)
-    e = emoji_img(s.get('emoji') or '🐾', min(380, bas - top - 80))
-    if e:
-        coller(im, e, (M + (LARG - e.width) / 2, top + (bas - top - e.height) / 2))
-    d = ImageDraw.Draw(im)
-    bouton_glisse(d, W - ZR - 24, bas - 80)
-    pied(d, i)
-    return im
-
-def point_uni(s, i, num):
-    im = Image.new('RGBA', (W, H), FOND + (255,)); d = ImageDraw.Draw(im)
-    haut, bas = ZT + 120, H - ZB - 130
-    d.rounded_rectangle([M - 20, haut, W - ZR + 20, bas], radius=48, fill=CARTE)
-    larg = LARG - 60; x = M + 30
-    def pile(dessine, y0):
-        y = y0
-        if dessine:
-            d.text((x - 6, y - 70), str(num), font=f(F_BOLD, 300), fill=ACC)
-        y += 290
-        y += bloc(d, (x, y), s.get('titre', ''), F_BOLD, 76, larg, TXT, 1.1, 3, 52, dessine) + 14
-        if s.get('titre_en'):
-            y += bloc(d, (x, y), s['titre_en'], F_MED, 36, larg, ACC, 1.2, 2, 28, dessine) + 8
-        if dessine:
-            d.line([(x, y + 22), (x + 140, y + 22)], fill=ACC, width=7)
-        y += 62
-        y += bloc(d, (x, y), s.get('texte', ''), F_REG, 48, larg, DOUX, 1.38, 7, 32, dessine)
-        return y - y0
-    h = pile(False, 0)
-    y0 = haut + max(60, (bas - haut - h) / 2)
-    pile(True, y0)
-    e = emoji_img(s.get('emoji'), 200)
-    if e:
-        coller(im, e, (W - ZR - 20 - e.width, y0 + 20))
-    pied(ImageDraw.Draw(im), i)
-    return im
-
-def fin_uni(s, i):
-    return fin_contenu(Image.new('RGBA', (W, H), ACC + (255,)), s, i)
-
-def fin_contenu(im, s, i):
-    e = emoji_img(s.get('emoji') or '💬', 190)
-    if e:
-        coller(im, e, (M, ZT + 150))
-    d = ImageDraw.Draw(im)
-    y = ZT + 400
-    y += bloc(d, (M, y), s.get('titre', ''), F_BOLD, 84, LARG, BLANC, 1.08, 3, 56) + 20
-    if s.get('question'):
-        y += bloc(d, (M, y), s['question'], F_MED, 44, LARG, BLANC, 1.3, 4, 34) + 10
-    if s.get('titre_en'):
-        y += bloc(d, (M, y), s['titre_en'], F_REG, 32, LARG, tuple(int(c * 0.25 + 255 * 0.75) for c in ACC), 1.25, 3) + 10
-    y = max(y + 40, H - ZB - 420)
-    for txt in ['💬  Answer in the comments', '💾  Save it for later', '📤  Send it to a friend']:
-        lab = txt.split('  ', 1)[1]
-        fp = f(F_BOLD, 34)
-        d.rounded_rectangle([M, y, W - ZR, y + 86], radius=43, fill=BLANC)
-        ic = emoji_img(txt.split('  ')[0], 48)
-        if ic:
-            coller(im, ic, (M + 30, y + 19))
-        d = ImageDraw.Draw(im)
-        d.text((M + 100, y + 43), lab, font=fp, fill=TXT, anchor='lm')
-        y += 104
-    d.text((M, Y_PIED), PSEUDO, font=f(F_MED, 26), fill=BLANC, anchor='lm')
-    return im
-
+journal = []
 num = 0
 for i, s in enumerate(slides):
     t = s.get('type', 'point')
-    if t == 'couverture':
-        im = couverture_photo(s, i) if PHOTO else couverture_uni(s, i)
-    elif t == 'fin':
-        im = fin_photo(s, i) if PHOTO else fin_uni(s, i)
-    else:
+    if t == 'point':
         num += 1
-        n = s.get('num', num)
-        im = point_photo(s, i, n) if PHOTO else point_uni(s, i, n)
-    im.convert('RGB').save(os.path.join(out, '%s-%s-%d.jpg' % (PREFIXE, job, i + 1)), quality=92)
-print('carrousel ok', FORMAT, W, 'x', H, N, 'images', 'photo' if PHOTO else 'sans photo')
+    groupes = groupes_du_slide(s, s.get('num', num))
+    h_txt = hauteur(groupes)
+    p = PHOTOS.get(i) or PHOTO
+    if p is not None:
+        im, y_txt, mode = composer(p, lire_boite(s.get('visage')), h_txt)
+    else:
+        im = Image.new('RGB', (W, H), tuple(int(c * 0.35 + 255 * 0.65) for c in ACC))
+        y_txt, mode = int((ZT + H - ZB - h_txt) / 2), 'sans_photo'
+    dessiner(ImageDraw.Draw(im), groupes, y_txt)
+    im.save(os.path.join(out, '%s-%s-%d.jpg' % (PREFIXE, job, i + 1)), quality=92)
+    journal.append(mode)
+print('carrousel ok', FORMAT, W, 'x', H, N, 'images', ' '.join(journal))
