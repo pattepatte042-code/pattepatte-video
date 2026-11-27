@@ -30,7 +30,7 @@ LARG = W - ZL - ZR                 # largeur maximale d'une bande
 CX = ZL + LARG / 2                 # centre horizontal du texte
 HAUT_MIN = ZT + HAUT_SUP           # le texte commence au plus haut ici
 BAS_MAX = H - ZB - 70              # le texte finit au plus bas ici
-MARGE_VISAGE = 30                  # espace minimum entre texte et visage
+MARGE_VISAGE = 45                  # espace minimum entre texte et visage
 
 spec_path, out, job = sys.argv[1], sys.argv[2], sys.argv[3]
 photo = sys.argv[4] if len(sys.argv) > 4 and os.path.exists(sys.argv[4]) else None
@@ -188,11 +188,21 @@ def lire_boite(v):
 def composer(p, boite, h_txt):
     """Photo en plein ecran (sans flou ni cadre) + position du texte qui evite le visage."""
     pw, ph = p.size
-    sc = max(W / pw, H / ph)
-    nw, nh = int(round(pw * sc)), int(round(ph * sc))
     if boite is None:  # visage inconnu : on suppose un visage au centre
         boite = [0.35, 0.25, 0.85, 0.75]
+    sc = max(W / pw, H / ph)
+    # si le visage ne tient pas en largeur (photo large sur ecran etroit), on montre la photo entiere en largeur
+    if (boite[3] - boite[1]) * pw * sc > W - 2 * 20:
+        sc = W / pw
+    nw, nh = int(round(pw * sc)), int(round(ph * sc))
     fy0, fx0, fy1, fx1 = boite[0] * nh, boite[1] * nw, boite[2] * nh, boite[3] * nw
+    if nh < H:  # photo entiere en largeur : texte au-dessus, photo dessous, le tout centre (fond sombre uni)
+        total = h_txt + 40 + nh
+        y_txt = max(HAUT_MIN, int((ZT + (H - ZB) - total) / 2))
+        im = ImageEnhance.Color(p.resize((nw, nh), Image.LANCZOS)).enhance(1.08)
+        canvas = Image.new('RGB', (W, H), FONCE)
+        canvas.paste(im, (0, int(y_txt + h_txt + 40)))
+        return canvas, int(y_txt), 'largeur'
     # horizontal : visage centre dans la zone utile
     ox = min(0, max(W - nw, CX - (fx0 + fx1) / 2))
     # 1) texte au-dessus de la tete
