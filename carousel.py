@@ -189,46 +189,33 @@ def composer(p, boite, h_txt):
     """Photo en plein ecran (sans flou ni cadre) + position du texte qui evite le visage."""
     pw, ph = p.size
     if boite is None:  # visage inconnu : on suppose un visage au centre
-        boite = [0.35, 0.25, 0.85, 0.75]
-    sc = max(W / pw, H / ph)
-    # si le visage ne tient pas en largeur (photo large sur ecran etroit), on montre la photo entiere en largeur
-    if (boite[3] - boite[1]) * pw * sc > W - 2 * 20:
-        sc = W / pw
+        boite = [0.30, 0.35, 0.70, 0.65]
+    sc = max(W / pw, H / ph)   # toujours plein ecran (aucune bande vide)
     nw, nh = int(round(pw * sc)), int(round(ph * sc))
     fy0, fx0, fy1, fx1 = boite[0] * nh, boite[1] * nw, boite[2] * nh, boite[3] * nw
-    if nh < H:  # photo entiere en largeur : texte au-dessus, photo dessous, le tout centre (fond sombre uni)
-        total = h_txt + 40 + nh
-        y_txt = max(HAUT_MIN, int((ZT + (H - ZB) - total) / 2))
-        im = ImageEnhance.Color(p.resize((nw, nh), Image.LANCZOS)).enhance(1.08)
-        canvas = Image.new('RGB', (W, H), FONCE)
-        canvas.paste(im, (0, int(y_txt + h_txt + 40)))
-        return canvas, int(y_txt), 'largeur'
     # horizontal : visage centre dans la zone utile
     ox = min(0, max(W - nw, CX - (fx0 + fx1) / 2))
-    # 1) texte au-dessus de la tete
-    y_txt = HAUT_MIN
-    oy = min(0, max(H - nh, y_txt + h_txt + MARGE_VISAGE - fy0))
-    if fy0 + oy >= y_txt + h_txt + MARGE_VISAGE - 1:
-        # on descend le texte vers la tete si la place est grande (comme un vrai post)
-        libre = (fy0 + oy) - MARGE_VISAGE - h_txt
-        y_txt = max(HAUT_MIN, min(libre, HAUT_MIN + 80))
-        mode = 'haut'
+    # 1) texte sous le menton (sur le corps / le decor), en priorite
+    oy_b = min(0, max(H - nh, HAUT_MIN - fy0))
+    y_b = fy1 + oy_b + MARGE_VISAGE
+    if y_b + h_txt <= BAS_MAX:
+        oy, y_txt, mode = oy_b, max(y_b, (y_b + BAS_MAX - h_txt) / 2), 'bas'
     else:
-        # 2) texte sous le menton
-        oy2 = min(0, max(H - nh, HAUT_MIN - fy0))
-        y2 = fy1 + oy2 + MARGE_VISAGE
-        if y2 + h_txt <= BAS_MAX:
-            oy, y_txt, mode = oy2, max(y2, (y2 + BAS_MAX - h_txt) / 2 - 60), 'bas'
+        # 2) texte au-dessus de la tete
+        y_txt = HAUT_MIN
+        oy = min(0, max(H - nh, y_txt + h_txt + MARGE_VISAGE - fy0))
+        if fy0 + oy >= y_txt + h_txt + MARGE_VISAGE - 1:
+            libre = (fy0 + oy) - MARGE_VISAGE - h_txt
+            y_txt = max(HAUT_MIN, min(libre, HAUT_MIN + 80))
+            mode = 'haut'
         else:
-            # 3) pas assez de place : on choisit le cote qui couvre le moins le visage
-            oy_h = 0 if nh >= H else 0
-            gene_h = max(0, HAUT_MIN + h_txt + MARGE_VISAGE - (fy0 + oy_h))
-            oy_b = H - nh
-            gene_b = max(0, (fy1 + oy_b) + MARGE_VISAGE + h_txt - BAS_MAX)
+            # 3) pas assez de place : le cote qui couvre le moins le visage
+            gene_h = max(0, HAUT_MIN + h_txt + MARGE_VISAGE - fy0)
+            gene_b = max(0, (fy1 + H - nh) + MARGE_VISAGE + h_txt - BAS_MAX)
             if gene_h <= gene_b:
-                oy, y_txt, mode = oy_h, HAUT_MIN, 'serre_haut'
+                oy, y_txt, mode = 0, HAUT_MIN, 'serre_haut'
             else:
-                oy, y_txt, mode = oy_b, BAS_MAX - h_txt, 'serre_bas'
+                oy, y_txt, mode = H - nh, BAS_MAX - h_txt, 'serre_bas'
     im = p.resize((nw, nh), Image.LANCZOS)
     im = ImageEnhance.Color(im).enhance(1.08)
     canvas = Image.new('RGB', (W, H), FONCE)
