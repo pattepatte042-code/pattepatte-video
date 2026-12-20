@@ -10,10 +10,11 @@ Bloc de texte (bandes arrondies, centrees) :
   texte    : bandes blanches, texte fonce
   chute    : bande orange, texte blanc (phrase choc, facultative)
   question : (fin) bandes blanches ; puis bande orange « Follow @... »
+  ar       : (TikTok seulement) bande blanche en ARABE (police Tajawal, droite -> gauche)
 Usage : python3 carousel.py spec.json sortie_dir JOB [photo.jpg]
 """
 import sys, os, json
-from PIL import Image, ImageDraw, ImageFont, ImageOps, ImageEnhance
+from PIL import Image, ImageDraw, ImageFont, ImageOps, ImageEnhance, features
 
 FORMAT = os.environ.get('FORMAT', 'ig').strip().lower()
 if FORMAT == 'tiktok':
@@ -45,8 +46,19 @@ def police(nom):
             return p
     return '/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf'
 F_BOLD, F_MED = police('Poppins-Bold.ttf'), police('Poppins-Medium.ttf')
+F_AR = police('Tajawal-Bold.ttf')
+RAQM = features.check('raqm')  # moteur qui relie les lettres arabes (sans lui : pas d'arabe, jamais de lettres cassees)
 def f(p, sz):
+    if p == F_AR and RAQM:
+        return ImageFont.truetype(p, sz, layout_engine=ImageFont.Layout.RAQM)
     return ImageFont.truetype(p, sz)
+def arabe_ok():
+    return FORMAT == 'tiktok' and 'Tajawal' in F_AR and RAQM
+def visuel_ar(t):
+    """Texte arabe pret a dessiner (raqm relie les lettres, droite -> gauche)."""
+    return t
+def larg_ar(d, t, fnt):
+    return d.textlength(t, font=fnt, direction='rtl')
 
 THEMES = {  # couleur de la bande de titre
     'menthe': (18, 120, 92), 'corail': (214, 72, 52), 'ciel': (36, 70, 210),
@@ -113,6 +125,33 @@ def bandes(texte, police_, sz, fond, encre, max_lignes, min_sz, marquer=False):
         sz -= 4
     return {'lignes': lignes[:max_lignes], 'fnt': fnt, 'esp': esp, 'h': int(sz * 1.18) + 2 * PAD_Y, 'fond': fond, 'encre': encre}
 
+def bandes_ar(texte, sz, fond, encre, max_lignes, min_sz):
+    """Bandes en arabe : chaque ligne est dessinee d'un seul bloc, de droite a gauche."""
+    liste = [m for m in propre(texte).replace('*', '').split(' ') if m]
+    if not liste or not arabe_ok():
+        return None
+    sz, min_sz = int(sz * ECHELLE), int(min_sz * ECHELLE)
+    while True:
+        fnt = f(F_AR, sz)
+        esp = larg_ar(D0, ' ', fnt) or sz * 0.25
+        lignes, cur, w = [], [], 0
+        for m in liste:
+            lm = larg_ar(D0, m, fnt)
+            if cur and w + esp + lm > LARG - 2 * PAD_X:
+                lignes.append(cur); cur, w = [], 0
+            w = w + (esp if cur else 0) + lm
+            cur.append(m)
+        if cur:
+            lignes.append(cur)
+        if len(lignes) <= max_lignes or sz <= min_sz:
+            break
+        sz -= 4
+    out = []
+    for l in lignes[:max_lignes]:
+        t = ' '.join(l)
+        out.append([(visuel_ar(t), False, larg_ar(D0, t, fnt))])
+    return {'lignes': out, 'fnt': fnt, 'esp': esp, 'h': int(sz * 1.45) + 2 * PAD_Y, 'fond': fond, 'encre': encre, 'rtl': RAQM}
+
 def groupes_du_slide(s, num):
     g = []
     t = s.get('type', 'point')
@@ -123,17 +162,20 @@ def groupes_du_slide(s, num):
         titre = s.get('titre', '')
     if t == 'couverture':
         g.append(bandes(titre, F_BOLD, 76, ACC, BLANC, 3, 52, marquer=True))
+        g.append(bandes_ar(s.get('ar'), 56, BLANC, ACC, 2, 40))
         if s.get('texte'):
             g.append(bandes(s['texte'], F_MED, 42, BLANC, FONCE, 2, 32))
         if s.get('chute'):
             g.append(bandes(s['chute'], F_BOLD, 46, ORANGE, BLANC, 1, 32))
     elif t == 'fin':
         g.append(bandes(titre, F_BOLD, 66, ACC, BLANC, 2, 46, marquer=True))
+        g.append(bandes_ar(s.get('ar'), 50, BLANC, ACC, 2, 36))
         if s.get('question'):
             g.append(bandes(s['question'], F_MED, 42, BLANC, FONCE, 3, 30))
         g.append(bandes(s.get('chute') or ('Follow ' + PSEUDO), F_BOLD, 46, ORANGE, BLANC, 1, 32))
     else:
         g.append(bandes(titre, F_BOLD, 62, ACC, BLANC, 2, 44))
+        g.append(bandes_ar(s.get('ar'), 48, BLANC, ACC, 2, 34))
         if s.get('texte'):
             g.append(bandes(s['texte'], F_MED, 42, BLANC, FONCE, 3, 30))
         if s.get('chute'):
@@ -154,7 +196,10 @@ def dessiner(d, groupes, y):
             d.rounded_rectangle([x0, y, x0 + lw + 2 * PAD_X, y + gr['h']], radius=16, fill=gr['fond'])
             x = x0 + PAD_X
             for m, fort, lm in ligne:
-                d.text((x, y + gr['h'] / 2), m, font=gr['fnt'], fill=JAUNE if (fort and gr['fond'] != BLANC) else gr['encre'], anchor='lm')
+                if gr.get('rtl'):
+                    d.text((x, y + gr['h'] / 2), m, font=gr['fnt'], fill=gr['encre'], anchor='lm', direction='rtl')
+                else:
+                    d.text((x, y + gr['h'] / 2), m, font=gr['fnt'], fill=JAUNE if (fort and gr['fond'] != BLANC) else gr['encre'], anchor='lm')
                 x += lm + gr['esp']
             y += gr['h'] + ECART
         y += 14
@@ -239,4 +284,5 @@ for i, s in enumerate(slides):
     dessiner(ImageDraw.Draw(im), groupes, y_txt)
     im.save(os.path.join(out, '%s-%s-%d.jpg' % (PREFIXE, job, i + 1)), quality=92)
     journal.append(mode)
+print('arabe :', 'oui' if arabe_ok() else 'non (raqm=%s)' % RAQM)
 print('carrousel ok', FORMAT, W, 'x', H, N, 'images', ' '.join(journal))
