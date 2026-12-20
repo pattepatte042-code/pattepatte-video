@@ -7,6 +7,12 @@ mkdir -p videos tmp polices
 for p in Bold Medium Regular; do
   curl -fsSL --retry 4 -o "polices/Poppins-${p}.ttf" "https://github.com/google/fonts/raw/main/ofl/poppins/Poppins-${p}.ttf" || true
 done
+# arabe (TikTok) : police Tajawal + moteur qui relie les lettres (libraqm)
+for p in Bold Medium; do
+  curl -fsSL --retry 4 -o "polices/Tajawal-${p}.ttf" "https://raw.githubusercontent.com/google/fonts/main/ofl/tajawal/Tajawal-${p}.ttf" || true
+done
+sudo apt-get install -y -qq libraqm0 >/dev/null 2>&1 || true
+python3 -c "from PIL import features; assert features.check('raqm')" 2>/dev/null || pip3 install -q --break-system-packages --upgrade pillow 2>/dev/null || true
 printf '%s' "${SPEC}" > tmp/spec.json
 python3 -c "import json;json.load(open('tmp/spec.json'))" || { echo "spec JSON invalide"; exit 1; }
 autorisee() {
